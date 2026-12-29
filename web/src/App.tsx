@@ -1,0 +1,464 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { parse as parseToml } from "smol-toml";
+import rawAppToml from "../../config/app.toml?raw";
+import { cursorApi, type CursorRole, type HealthResponse, type SlotInput } from "./api";
+import { buildOrangeCatDemo, bytesToBase64, renderFrameRgba, type SlotState } from "./orangeCat";
+
+interface AppToml {
+  app: { default_theme: string; ai_draw_url: string; cutout_url: string };
+  slots: Array<{ role: CursorRole; label_zh: string; label_en: string; hot_x: number; hot_y: number }>;
+  i18n: Record<"zh-CN" | "en", Record<string, string>>;
+}
+
+const APP_CONFIG = parseToml(rawAppToml) as unknown as AppToml;
+const DPI_SIZES = [32, 48, 64];
+
+type ThemePref = "auto" | "light" | "dark";
+type LangPref = "auto" | "zh-CN" | "en";
+
+const memStore: Record<string, string> = {};
+function safeGet(k: string): string | null {
+  try { return localStorage.getItem(k); } catch { return memStore[k] ?? null; }
+}
+function safeSet(k: string, v: string) {
+  memStore[k] = v;
+  try { localStorage.setItem(k, v); } catch { /* ignore */ }
+}
+
+export default function App() {
+  const [themePref, setThemePref] = useState<ThemePref>(() => (safeGet("lyco.desk.theme") as ThemePref) || "auto");
+  const [langPref, setLangPref] = useState<LangPref>(() => (safeGet("lyco.desk.lang") as LangPref) || "auto");
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [slots, setSlots] = useState<Record<CursorRole, SlotState>>(() => buildOrangeCatDemo());
+  const [activeRole, setActiveRole] = useState<CursorRole>("Arrow");
+  const [themeName, setThemeName] = useState(APP_CONFIG.app.default_theme);
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [clicks, setClicks] = useState(0);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [cmdIdx, setCmdIdx] = useState(0);
+  const stageRef = useRef<HTMLCanvasElement>(null);
+
+  const effLang: "zh-CN" | "en" = useMemo(() => {
+    if (langPref === "zh-CN" || langPref === "en") return langPref;
+    return (navigator.language || "zh-CN").toLowerCase().startsWith("en") ? "en" : "zh-CN";
+  }, [langPref]);
+
+  const t = useCallback((k: string) => APP_CONFIG.i18n[effLang][k] ?? k, [effLang]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const sync = () => {
+      const eff = themePref === "auto" ? (mq?.matches ? "dark" : "light") : themePref;
+      document.documentElement.dataset.theme = eff;
+      document.documentElement.style.colorScheme = eff;
+    };
+    sync();
+    safeSet("lyco.desk.theme", themePref);
+    mq?.addEventListener?.("change", sync);
+    return () => mq?.removeEventListener?.("change", sync);
+  }, [themePref]);
+
+  useEffect(() => {
+    document.documentElement.lang = effLang;
+    document.title = t("title");
+    safeSet("lyco.desk.lang", langPref);
+  }, [effLang, langPref, t]);
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const h = await cursorApi.health();
+      setHealth(h);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHealth();
+    setStatusMsg(t("status_ready"));
+  }, [refreshHealth, t]);
+
+  const activeSlot = slots[activeRole];
+
+  // Redraw stage canvas
+  useEffect(() => {
+    const cv = stageRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 256, 256);
+    if (activeSlot.frames.length > 0) {
+      const src = activeSlot.frames[Math.min(activeSlot.activeFrame, activeSlot.frames.length - 1)];
+      const rgba = renderFrameRgba(src, 64, activeSlot.bgTol);
+      const tmp = document.createElement("canvas");
+      tmp.width = 64; tmp.height = 64;
+      tmp.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), 64, 64), 0, 0);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(tmp, 0, 0, 256, 256);
+    }
+    const cx = activeSlot.hotX * 8 + 4;
+    const cy = activeSlot.hotY * 8 + 4;
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx - 14, cy); ctx.lineTo(cx + 14, cy); ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy + 14); ctx.stroke();
+    ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(cx - 14, cy); ctx.lineTo(cx + 14, cy); ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy + 14); ctx.stroke();
+  }, [activeSlot]);
+
+  // Compute live hover cursor CSS data URL
+  const hoverCursorCss = useMemo(() => {
+    if (!activeSlot.frames.length) return "default";
+    const src = activeSlot.frames[Math.min(activeSlot.activeFrame, activeSlot.frames.length - 1)];
+    const rgba = renderFrameRgba(src, 32, activeSlot.bgTol);
+    const tmp = document.createElement("canvas");
+    tmp.width = 32; tmp.height = 32;
+    tmp.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), 32, 32), 0, 0);
+    return `url("${tmp.toDataURL("image/png")}") ${activeSlot.hotX} ${activeSlot.hotY}, auto`;
+  }, [activeSlot]);
+
+  const buildPayload = useCallback((): SlotInput[] => {
+    const out: SlotInput[] = [];
+    for (const meta of APP_CONFIG.slots) {
+      const st = slots[meta.role];
+      if (!st.frames.length) continue;
+      const steps = st.frames.map((fr) =>
+        DPI_SIZES.map((sz) => ({
+          size: sz,
+          hot_x: Math.max(0, Math.min(sz - 1, Math.round((st.hotX * sz) / 32))),
+          hot_y: Math.max(0, Math.min(sz - 1, Math.round((st.hotY * sz) / 32))),
+          delay_ms: st.frames.length > 1 ? st.delayMs : 50,
+          rgba_b64: bytesToBase64(renderFrameRgba(fr, sz, st.bgTol)),
+        })),
+      );
+      out.push({ role: meta.role, steps });
+    }
+    return out;
+  }, [slots]);
+
+  const handleApplyOs = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await cursorApi.apply({ theme_name: themeName, slots: buildPayload() });
+      setStatusMsg(`✅ ${res.theme_name} -> ${res.note || res.install_dir}`);
+      await refreshHealth();
+    } catch (err) {
+      setStatusMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, buildPayload, refreshHealth, themeName]);
+
+  const handleSwitch = useCallback(async (name: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await cursorApi.switchTheme(name);
+      setStatusMsg(`✅ ${res.theme_name}: ${res.note}`);
+      await refreshHealth();
+    } catch (err) {
+      setStatusMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refreshHealth]);
+
+  const handleRestore = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await cursorApi.restoreDefault();
+      setStatusMsg(`↩️ ${res.theme_name}: ${res.note}`);
+      await refreshHealth();
+    } catch (err) {
+      setStatusMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, refreshHealth]);
+
+  const handleExport = useCallback(async (kind: "windows" | "linux") => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const blob = await cursorApi.exportPack(kind, { theme_name: themeName, slots: buildPayload() });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = kind === "windows" ? `${themeName}_Windows_CursorPack.zip` : `${themeName}_Linux_Xcursor.tar.gz`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setStatusMsg(`📦 Exported ${a.download} (${(blob.size / 1024).toFixed(1)} KB)`);
+    } catch (err) {
+      setStatusMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, buildPayload, themeName]);
+
+  const handleUpload = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    const loaded: HTMLCanvasElement[] = [];
+    for (const f of Array.from(files)) {
+      const url = URL.createObjectURL(f);
+      const img = await new Promise<HTMLImageElement>((res, rej) => {
+        const im = new Image();
+        im.onload = () => { URL.revokeObjectURL(url); res(im); };
+        im.onerror = rej;
+        im.src = url;
+      });
+      const cv = document.createElement("canvas");
+      cv.width = 64; cv.height = 64;
+      const scale = Math.min(64 / img.width, 64 / img.height);
+      const dw = Math.round(img.width * scale), dh = Math.round(img.height * scale);
+      cv.getContext("2d")!.drawImage(img, Math.floor((64 - dw) / 2), Math.floor((64 - dh) / 2), dw, dh);
+      loaded.push(cv);
+    }
+    setSlots((prev) => ({
+      ...prev,
+      [activeRole]: {
+        ...prev[activeRole],
+        frames: [...prev[activeRole].frames, ...loaded],
+        activeFrame: prev[activeRole].frames.length + loaded.length - 1,
+      },
+    }));
+  };
+
+  const commands = useMemo(
+    () => [
+      { id: "apply", label: t("btn_apply_now"), run: () => void handleApplyOs() },
+      { id: "restore", label: t("btn_restore"), run: () => void handleRestore() },
+      { id: "demo", label: t("btn_demo"), run: () => setSlots(buildOrangeCatDemo()) },
+      { id: "win", label: t("btn_export_win"), run: () => void handleExport("windows") },
+      { id: "linux", label: t("btn_export_linux"), run: () => void handleExport("linux") },
+      { id: "light", label: t("theme_light"), run: () => setThemePref("light") },
+      { id: "dark", label: t("theme_dark"), run: () => setThemePref("dark") },
+      { id: "auto-th", label: t("theme_auto"), run: () => setThemePref("auto") },
+      { id: "zh", label: "🌐 中文 (zh-CN)", run: () => setLangPref("zh-CN") },
+      { id: "en", label: "🌐 English (en)", run: () => setLangPref("en") },
+    ],
+    [handleApplyOs, handleExport, handleRestore, t],
+  );
+
+  const filteredCmds = useMemo(() => {
+    const q = cmdQuery.trim().toLowerCase();
+    return q ? commands.filter((c) => c.label.toLowerCase().includes(q) || c.id.includes(q)) : commands;
+  }, [cmdQuery, commands]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (e.key === "Escape" && cmdOpen) { e.preventDefault(); setCmdOpen(false); return; }
+      if (mod && !e.shiftKey && k === "k") { e.preventDefault(); setCmdOpen((o) => !o); setCmdQuery(""); setCmdIdx(0); return; }
+      if (mod && e.shiftKey && k === "d") { e.preventDefault(); setThemePref((p) => (p === "auto" ? "light" : p === "light" ? "dark" : "auto")); return; }
+      if (mod && e.shiftKey && k === "l") { e.preventDefault(); setLangPref((p) => (p === "auto" ? "zh-CN" : p === "zh-CN" ? "en" : "auto")); return; }
+      if (mod && !e.shiftKey && e.key === "Enter" && !cmdOpen) { e.preventDefault(); void handleApplyOs(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cmdOpen, handleApplyOs]);
+
+  const setHotspotFromPointer = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(31, Math.floor(((ev.clientX - rect.left) * 32) / rect.width)));
+    const y = Math.max(0, Math.min(31, Math.floor(((ev.clientY - rect.top) * 32) / rect.height)));
+    setSlots((prev) => ({ ...prev, [activeRole]: { ...prev[activeRole], hotX: x, hotY: y } }));
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-dot">🐾</div>
+          <div>
+            <h1>{t("title")}</h1>
+            <p>{t("subtitle")}</p>
+          </div>
+        </div>
+        <div className="controls">
+          <button className="pill" type="button" onClick={() => { setCmdOpen(true); setCmdQuery(""); setCmdIdx(0); }}>
+            {t("cmd_btn")}
+          </button>
+          <select className="tb-select" aria-label="Language" value={langPref} onChange={(e) => setLangPref(e.target.value as LangPref)}>
+            <option value="auto">{t("lang_auto")}</option>
+            <option value="zh-CN">{t("lang_zh")}</option>
+            <option value="en">{t("lang_en")}</option>
+          </select>
+          <select className="tb-select" aria-label="Theme" value={themePref} onChange={(e) => setThemePref(e.target.value as ThemePref)}>
+            <option value="auto">{t("theme_auto")}</option>
+            <option value="light">{t("theme_light")}</option>
+            <option value="dark">{t("theme_dark")}</option>
+          </select>
+        </div>
+      </header>
+
+      <section className="card sys-card">
+        <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+          <strong>{t("sys_card_title")}</strong>
+          <span style={{ fontSize: 12, color: "var(--sub)" }}>
+            {t("sys_env")}: <b>{health ? `${health.os.toUpperCase()} · ${health.desktop}` : "..."}</b> | {t("sys_current")}: <b style={{ color: "var(--acc)" }}>{health?.active_theme ?? "..."}</b>
+          </span>
+        </div>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <input
+            className="txt-input"
+            type="text"
+            aria-label={t("theme_name_label")}
+            value={themeName}
+            maxLength={36}
+            onChange={(e) => setThemeName(e.target.value)}
+            style={{ width: 200, maxWidth: "100%" }}
+          />
+          <button className="btn btn-acc" type="button" disabled={busy} onClick={() => void handleApplyOs()}>
+            {t("btn_apply_now")}
+          </button>
+          <button className="btn" type="button" disabled={busy} onClick={() => void handleRestore()}>
+            {t("btn_restore")}
+          </button>
+          <button className="btn" type="button" disabled={busy} onClick={() => void refreshHealth()}>
+            {t("btn_refresh_themes")}
+          </button>
+        </div>
+        <div style={{ fontSize: 12, color: "var(--sub)", marginBottom: 6 }}>{t("installed_themes")}:</div>
+        <div className="row">
+          {(health?.installed_themes ?? []).map((th) => (
+            <button
+              key={th}
+              type="button"
+              className={`pill ${health?.active_theme === th ? "active" : ""}`}
+              disabled={busy}
+              onClick={() => void handleSwitch(th)}
+            >
+              {th}
+            </button>
+          ))}
+        </div>
+        {statusMsg && <div className="status-bar">{statusMsg}</div>}
+      </section>
+
+      <section className="card">
+        <div className="row">
+          <button className="btn btn-acc" type="button" onClick={() => setSlots(buildOrangeCatDemo())}>{t("btn_demo")}</button>
+          <label className="btn" style={{ cursor: "pointer" }}>
+            {t("btn_upload")}
+            <input type="file" accept="image/*" multiple hidden onChange={(e) => void handleUpload(e.target.files)} />
+          </label>
+          <button className="btn" type="button" disabled={busy} onClick={() => void handleExport("windows")}>{t("btn_export_win")}</button>
+          <button className="btn" type="button" disabled={busy} onClick={() => void handleExport("linux")}>{t("btn_export_linux")}</button>
+          <a className="btn" href={APP_CONFIG.app.ai_draw_url} target="_blank" rel="noreferrer">{t("btn_ai_draw")}</a>
+        </div>
+
+        <div className="slots-grid">
+          {APP_CONFIG.slots.map((meta) => {
+            const st = slots[meta.role];
+            return (
+              <button
+                key={meta.role}
+                type="button"
+                className={`slot-btn ${activeRole === meta.role ? "active" : ""}`}
+                onClick={() => setActiveRole(meta.role)}
+              >
+                <div className="slot-thumb" style={{ display: "grid", placeItems: "center", fontSize: 16 }}>
+                  {st.frames.length > 0 ? (st.frames.length > 1 ? "🎞️" : "🐾") : "＋"}
+                </div>
+                <div>
+                  <b style={{ display: "block", fontSize: 13 }}>{effLang === "en" ? meta.label_en : meta.label_zh}</b>
+                  <span style={{ fontSize: 11, color: "var(--sub)" }}>
+                    {st.frames.length === 0 ? "—" : `${st.frames.length}f · (${st.hotX},${st.hotY})`}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="two-col">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>{t("hotspot_title")}</div>
+            <div className="stage-wrap">
+              <canvas ref={stageRef} width={256} height={256} onPointerDown={setHotspotFromPointer} />
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <label style={{ fontSize: 12.5 }}>
+                {t("bg_tol_label")}: <b>{activeSlot.bgTol}</b>
+                <input
+                  type="range"
+                  min={0}
+                  max={90}
+                  value={activeSlot.bgTol}
+                  onChange={(e) => setSlots((p) => ({ ...p, [activeRole]: { ...p[activeRole], bgTol: Number(e.target.value) } }))}
+                  style={{ width: "100%" }}
+                />
+              </label>
+              <label style={{ fontSize: 12.5 }}>
+                {t("delay_label")}:
+                <input
+                  className="txt-input"
+                  type="number"
+                  min={50}
+                  max={2000}
+                  step={20}
+                  value={activeSlot.delayMs}
+                  onChange={(e) => setSlots((p) => ({ ...p, [activeRole]: { ...p[activeRole], delayMs: Number(e.target.value) || 260 } }))}
+                  style={{ width: 88, marginLeft: 6 }}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>{t("preview_title")}</div>
+            <div className="hover-pad" style={{ cursor: hoverCursorCss }}>
+              <button className="btn btn-acc" type="button" onClick={() => setClicks((c) => c + 1)}>
+                {t("preview_btn")} ({clicks})
+              </button>
+            </div>
+            <div className="status-bar" style={{ marginTop: 12 }}>{t("shortcut_hint")}</div>
+          </div>
+        </div>
+      </section>
+
+      {cmdOpen && (
+        <div className="cmd-bg" role="dialog" aria-modal="true" onClick={(e) => { if (e.target === e.currentTarget) setCmdOpen(false); }}>
+          <div className="cmd-box">
+            <div className="cmd-head">
+              <input
+                autoFocus
+                type="search"
+                placeholder={t("cmd_placeholder")}
+                value={cmdQuery}
+                onChange={(e) => { setCmdQuery(e.target.value); setCmdIdx(0); }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") { e.preventDefault(); setCmdIdx((i) => Math.min(filteredCmds.length - 1, i + 1)); }
+                  else if (e.key === "ArrowUp") { e.preventDefault(); setCmdIdx((i) => Math.max(0, i - 1)); }
+                  else if (e.key === "Enter" && filteredCmds[cmdIdx]) { e.preventDefault(); setCmdOpen(false); filteredCmds[cmdIdx].run(); }
+                }}
+              />
+              <button className="pill" type="button" onClick={() => setCmdOpen(false)}>Esc</button>
+            </div>
+            <div className="cmd-list">
+              {filteredCmds.length === 0 ? (
+                <div style={{ padding: 16, textAlign: "center", color: "var(--sub)" }}>{t("cmd_empty")}</div>
+              ) : (
+                filteredCmds.map((c, idx) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`cmd-item ${idx === cmdIdx ? "active" : ""}`}
+                    onClick={() => { setCmdOpen(false); c.run(); }}
+                  >
+                    {c.label}
+                  </button>
+                ))
+              )}
+            </div>
+            <div className="cmd-foot">{t("shortcut_hint")}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

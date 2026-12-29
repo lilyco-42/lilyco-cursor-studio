@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Lilyco Cursor Studio"
+    Manufacturer="Lilyco Team"
+    Version="0.1.0.0"
+    UpgradeCode="94E7C14B-3F5D-4D88-9A14-8B47E4D84201"
+    Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Lilyco Cursor Studio is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="LilycoCursorStudio">
+        <Directory Id="WEBFOLDER" Name="web" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppShortcutDir" Name="Lilyco Cursor Studio" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="D1E62B0C-46B2-4F7D-8C21-2A748A9E0101">
+        <File Id="AppExe" Source="target\release\lilyco-cursor-studio.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="StartMenuShortcut" Directory="AppShortcutDir" Guid="D1E62B0C-46B2-4F7D-8C21-2A748A9E0102">
+        <Shortcut
+          Id="ApplicationStartMenuShortcut"
+          Name="Lilyco Cursor Studio"
+          Description="Pet &amp; OC Mouse Cursor Maker and 1-Click Switcher"
+          Target="[INSTALLFOLDER]lilyco-cursor-studio.exe"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="CleanUpShortCut" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Lilyco\CursorStudio" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="Lilyco Cursor Studio" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <Files Directory="WEBFOLDER" Include="web\dist\**" />
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,183 @@
+# Lilyco Cursor Studio — Externalized Configuration & Bilingual i18n (/lyco_dev)
+
+[app]
+name = "Lilyco Cursor Studio"
+id = "top.lilyco42.cursor-studio"
+version = "0.1.0"
+default_theme = "LilycoPetCat"
+fallback_theme = "LilycoPetCursor"
+max_theme_len = 36
+default_delay_ms = 260
+site_url = "https://lilyco42.top/tools/?tool=cursor"
+ai_draw_url = "https://draw.lilyco42.top/?template=pet-cursor-normal"
+cutout_url = "https://cutout.lilyco42.top/"
+
+[windows]
+registry_flag = "0x00020000"
+role_order = [
+  "Arrow",
+  "Help",
+  "AppStarting",
+  "Wait",
+  "Crosshair",
+  "IBeam",
+  "NWPen",
+  "No",
+  "SizeNS",
+  "SizeWE",
+  "SizeNWSE",
+  "SizeNESW",
+  "SizeAll",
+  "UpArrow",
+  "Hand",
+]
+
+[linux]
+inherits = "breeze_cursors,Adwaita,default"
+default_restore_kde = "breeze_cursors"
+default_restore_gnome = "Adwaita"
+
+[[slots]]
+role = "Arrow"
+file_base = "Normal"
+hot_x = 2
+hot_y = 2
+xcur_primary = "default"
+xcur_aliases = ["left_ptr", "arrow", "top_left_arrow", "dnd-none", "dnd-move"]
+label_zh = "正常选择"
+label_en = "Normal Select"
+
+[[slots]]
+role = "Hand"
+file_base = "Link"
+hot_x = 9
+hot_y = 2
+xcur_primary = "pointer"
+xcur_aliases = [
+  "hand2",
+  "hand1",
+  "pointing_hand",
+  "openhand",
+  "9d800788f1b08800ae810202380a0822",
+  "e29285e634086352946a0e7090d73106",
+]
+label_zh = "链接选择"
+label_en = "Link Select"
+
+[[slots]]
+role = "IBeam"
+file_base = "Text"
+hot_x = 16
+hot_y = 16
+xcur_primary = "text"
+xcur_aliases = ["xterm", "ibeam", "vertical-text"]
+label_zh = "文本选择"
+label_en = "Text Select"
+
+[[slots]]
+role = "Wait"
+file_base = "Busy"
+hot_x = 16
+hot_y = 16
+xcur_primary = "wait"
+xcur_aliases = ["watch", "clock"]
+label_zh = "系统忙碌(动图)"
+label_en = "Busy (Animated)"
+
+[[slots]]
+role = "AppStarting"
+file_base = "AppStarting"
+hot_x = 2
+hot_y = 2
+xcur_primary = "progress"
+xcur_aliases = [
+  "left_ptr_watch",
+  "half-busy",
+  "08e8e1c95fe2fc01f976f1e063a24ccd",
+  "3ecb610c1bf2410f44200f48c40d3599",
+]
+label_zh = "后台运行"
+label_en = "Working in Background"
+
+[[slots]]
+role = "Unavailable"
+file_base = "Unavailable"
+hot_x = 16
+hot_y = 16
+xcur_primary = "not-allowed"
+xcur_aliases = [
+  "no-drop",
+  "forbidden",
+  "crossed_circle",
+  "circle",
+  "dnd-no-drop",
+  "03b6e0fcb3499374a867c041f52298f0",
+]
+label_zh = "不可用"
+label_en = "Unavailable"
+
+[i18n."zh-CN"]
+title = "Lilyco 宠物鼠标指针桌面工坊"
+subtitle = "本机一键切换系统鼠标（KDE / GNOME / Hyprland / Windows 10 & 11），纯 Rust 零依赖生成高 DPI 动静态光标"
+cmd_btn = "⌘K 命令"
+cmd_placeholder = "搜索命令：一键应用系统鼠标、还原默认、切语言、切主题…"
+cmd_empty = "无匹配命令"
+theme_auto = "🌓 跟随系统"
+theme_light = "☀️ 浅色"
+theme_dark = "🌙 深色"
+lang_auto = "🌐 跟随系统"
+lang_zh = "中文"
+lang_en = "English"
+sys_card_title = "🖥️ 本机系统鼠标实时控制"
+sys_current = "当前系统光标"
+sys_env = "桌面环境"
+btn_apply_now = "⚡ 一键安装并切换本机鼠标"
+btn_restore = "↩️ 一键恢复系统默认鼠标"
+btn_refresh_themes = "刷新已安装主题"
+btn_demo = "🐱 载入内置橘猫 4 动作"
+btn_upload = "📷 上传图片/多帧动图"
+btn_export_win = "🪟 导出 Windows (.zip)"
+btn_export_linux = "🐧 导出 Linux (.tar.gz)"
+btn_ai_draw = "🎨 AI 生成宠物指针图 ↗"
+theme_name_label = "主题名称（ASCII 字母/数字）"
+installed_themes = "本机已安装光标主题（点击秒切）"
+hotspot_title = "① 点击画布微调点击热区（红十字）"
+bg_tol_label = "边缘去白底容差"
+delay_label = "动图帧间隔 (ms)"
+preview_title = "② 窗口内实时试滑区"
+preview_btn = "点击测试准度"
+shortcut_hint = "快捷键：Ctrl/⌘+K 命令面板 · Ctrl/⌘+Enter 一键切换本机鼠标 · Ctrl/⌘+Shift+L 切语言 · Ctrl/⌘+Shift+D 切主题"
+status_ready = "就绪：点击「一键安装并切换本机鼠标」即可立即生效"
+
+[i18n.en]
+title = "Lilyco Pet Cursor Desktop Studio"
+subtitle = "1-click native OS cursor switcher (KDE / GNOME / Hyprland / Windows 10 & 11) powered by pure Rust high-DPI codecs"
+cmd_btn = "⌘K Command"
+cmd_placeholder = "Search commands: apply cursor, restore default, language, theme..."
+cmd_empty = "No matching commands"
+theme_auto = "🌓 Auto Theme"
+theme_light = "☀️ Light"
+theme_dark = "🌙 Dark"
+lang_auto = "🌐 Auto Lang"
+lang_zh = "Chinese (ZH)"
+lang_en = "English"
+sys_card_title = "🖥️ Live Native OS Cursor Control"
+sys_current = "Active Cursor"
+sys_env = "Desktop Env"
+btn_apply_now = "⚡ Install & Switch OS Cursor Now"
+btn_restore = "↩️ Restore System Default"
+btn_refresh_themes = "Refresh Installed Themes"
+btn_demo = "🐱 Load Original Orange Cat"
+btn_upload = "📷 Upload Image / Multi-frame"
+btn_export_win = "🪟 Export Windows (.zip)"
+btn_export_linux = "🐧 Export Linux (.tar.gz)"
+btn_ai_draw = "🎨 AI Pet Cursor Templates ↗"
+theme_name_label = "Theme Name (ASCII letters/digits)"
+installed_themes = "Installed OS Cursor Themes (Click to Switch)"
+hotspot_title = "1. Click canvas to set exact click hotspot"
+bg_tol_label = "Edge white-bg removal tolerance"
+delay_label = "Animation frame delay (ms)"
+preview_title = "2. Live In-App Hover Test Pad"
+preview_btn = "Click Accuracy Test"
+shortcut_hint = "Shortcuts: Ctrl/Cmd+K Palette · Ctrl/Cmd+Enter Apply OS Cursor · Ctrl/Cmd+Shift+L Language · Ctrl/Cmd+Shift+D Theme"
+status_ready = "Ready: click 'Install & Switch OS Cursor Now' to apply immediately"
