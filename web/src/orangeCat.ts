@@ -19,9 +19,43 @@ export interface DesktopThemeMeta {
   nameEn: string;
   descZh: string;
   descEn: string;
+  thumbUrl?: string;
+  sprites?: Partial<Record<CursorRole, { urls: string[]; hotX: number; hotY: number; delayMs: number }>>;
 }
 
 export const DESKTOP_THEMES: DesktopThemeMeta[] = [
+  {
+    id: "NanoRagdollCat",
+    icon: "✨",
+    nameZh: "AI 软萌布偶猫",
+    nameEn: "AI Ragdoll Kitten",
+    descZh: "Google AI 96px 超清手绘 + 吹泡泡动图",
+    descEn: "96px AI-illustrated Ragdoll + bubble",
+    thumbUrl: "/cursors/ragdoll_arrow_f0.png",
+    sprites: {
+      Arrow: { urls: ["/cursors/ragdoll_arrow_f0.png"], hotX: 1, hotY: 1, delayMs: 360 },
+      Hand: { urls: ["/cursors/ragdoll_hand_f0.png"], hotX: 1, hotY: 10, delayMs: 360 },
+      IBeam: { urls: ["/cursors/ragdoll_ibeam_f0.png"], hotX: 13, hotY: 16, delayMs: 360 },
+      Wait: { urls: ["/cursors/ragdoll_wait_f0.png", "/cursors/ragdoll_wait_f1.png"], hotX: 16, hotY: 16, delayMs: 360 },
+      AppStarting: { urls: ["/cursors/ragdoll_appstarting_f0.png", "/cursors/ragdoll_appstarting_f1.png"], hotX: 1, hotY: 1, delayMs: 360 },
+    },
+  },
+  {
+    id: "NanoCorgiDog",
+    icon: "✨",
+    nameZh: "AI 奶油柯基犬",
+    nameEn: "AI Cream Corgi",
+    descZh: "Google AI 96px 超清柯基 + 睡觉泡泡",
+    descEn: "96px AI-illustrated Corgi + bubble",
+    thumbUrl: "/cursors/corgi_arrow_f0.png",
+    sprites: {
+      Arrow: { urls: ["/cursors/corgi_arrow_f0.png"], hotX: 1, hotY: 4, delayMs: 360 },
+      Hand: { urls: ["/cursors/corgi_hand_f0.png"], hotX: 1, hotY: 8, delayMs: 360 },
+      IBeam: { urls: ["/cursors/corgi_ibeam_f0.png"], hotX: 10, hotY: 16, delayMs: 360 },
+      Wait: { urls: ["/cursors/corgi_wait_f0.png", "/cursors/corgi_wait_f1.png"], hotX: 16, hotY: 16, delayMs: 360 },
+      AppStarting: { urls: ["/cursors/corgi_appstarting_f0.png", "/cursors/corgi_appstarting_f1.png"], hotX: 1, hotY: 3, delayMs: 360 },
+    },
+  },
   { id: "OrangeCat", icon: "🍊", nameZh: "摸鱼胖橘", nameEn: "Orange Tabby", descZh: "胖橘扒箭头 + 吹泡泡动图", descEn: "Chibi orange cat + sleep bubble" },
   { id: "CalicoCat", icon: "🌸", nameZh: "三花招财猫", nameEn: "Calico Cat", descZh: "橘黑三花 + 红铃铛动图", descEn: "Lucky calico cat + golden bell" },
   { id: "TuxedoCat", icon: "🐮", nameZh: "奶牛小猫咪", nameEn: "Tuxedo Cat", descZh: "黑白奶牛 + 粉嫩肉垫动图", descEn: "Tuxedo cat + pink paws" },
@@ -315,6 +349,44 @@ export function buildThemePackById(id: string): Record<CursorRole, SlotState> {
 
 export function buildOrangeCatDemo(): Record<CursorRole, SlotState> {
   return buildThemePackById("OrangeCat");
+}
+
+function loadUrlToCanvas(url: string): Promise<HTMLCanvasElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const cv = document.createElement("canvas");
+      cv.width = img.naturalWidth || 96;
+      cv.height = img.naturalHeight || 96;
+      cv.getContext("2d")!.drawImage(img, 0, 0, cv.width, cv.height);
+      resolve(cv);
+    };
+    img.onerror = () => reject(new Error(`failed to load ${url}`));
+    img.src = url;
+  });
+}
+
+export async function loadThemePackAsync(id: string): Promise<Record<CursorRole, SlotState>> {
+  const meta = DESKTOP_THEMES.find((t) => t.id === id);
+  if (!meta?.sprites) return buildThemePackById(id);
+  const empty: Record<CursorRole, SlotState> = {
+    Arrow: { frames: [], hotX: 2, hotY: 2, bgTol: 0, delayMs: 320, activeFrame: 0 },
+    Hand: { frames: [], hotX: 9, hotY: 2, bgTol: 0, delayMs: 320, activeFrame: 0 },
+    IBeam: { frames: [], hotX: 16, hotY: 16, bgTol: 0, delayMs: 320, activeFrame: 0 },
+    Wait: { frames: [], hotX: 16, hotY: 16, bgTol: 0, delayMs: 360, activeFrame: 0 },
+    AppStarting: { frames: [], hotX: 2, hotY: 2, bgTol: 0, delayMs: 360, activeFrame: 0 },
+    Unavailable: { frames: [], hotX: 16, hotY: 16, bgTol: 0, delayMs: 320, activeFrame: 0 },
+  };
+  try {
+    for (const [role, spec] of Object.entries(meta.sprites) as Array<[CursorRole, { urls: string[]; hotX: number; hotY: number; delayMs: number }]>) {
+      const frames = await Promise.all(spec.urls.map(loadUrlToCanvas));
+      empty[role] = { frames, hotX: spec.hotX, hotY: spec.hotY, bgTol: 0, delayMs: spec.delayMs, activeFrame: 0 };
+    }
+    return empty;
+  } catch {
+    return buildThemePackById(id);
+  }
 }
 
 export function renderFrameRgba(src: HTMLCanvasElement, size: number, tol: number): Uint8ClampedArray {
