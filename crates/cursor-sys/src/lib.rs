@@ -1,6 +1,7 @@
 //! Native OS cursor theme installer and live 1-click switcher for Linux (KDE / GNOME / Hyprland)
 //! and Windows 10/11 (`HKCU\Control Panel\Cursors` + `SystemParametersInfoW(SPI_SETCURSORS)`).
 
+#[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -363,8 +364,7 @@ mod windows_impl {
     use std::fs;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::Registry::{
-        RegCreateKeyExW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_EXPAND_SZ, REG_SZ,
+        RegCloseKey, RegCreateKeyW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETCURSORS,
@@ -392,22 +392,10 @@ mod windows_impl {
     ) -> Result<(), SysCursorError> {
         let mut hkey: HKEY = std::ptr::null_mut();
         let sub = wide(subkey);
-        let status = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                sub.as_ptr(),
-                0,
-                std::ptr::null_mut(),
-                0,
-                KEY_WRITE,
-                std::ptr::null(),
-                &mut hkey,
-                std::ptr::null_mut(),
-            )
-        };
+        let status = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, sub.as_ptr(), &mut hkey) };
         if status != 0 {
             return Err(SysCursorError::CommandFailed {
-                tool: "RegCreateKeyExW",
+                tool: "RegCreateKeyW",
                 detail: format!("win32 error {status}"),
             });
         }
@@ -415,14 +403,16 @@ mod windows_impl {
         let wval = wide(value);
         let bytes_len = (wval.len() * 2) as u32;
         let res = unsafe {
-            RegSetValueExW(
+            let r = RegSetValueExW(
                 hkey,
                 wname.as_ptr(),
                 0,
                 reg_type,
                 wval.as_ptr() as *const u8,
                 bytes_len,
-            )
+            );
+            RegCloseKey(hkey);
+            r
         };
         if res != 0 {
             return Err(SysCursorError::CommandFailed {
@@ -555,7 +545,6 @@ mod windows_impl {
     }
 
     pub fn restore_default() -> Result<ApplyResult, SysCursorError> {
-        let _ = RegOpenKeyExW;
         for role in [
             CursorRole::Arrow,
             CursorRole::Hand,
