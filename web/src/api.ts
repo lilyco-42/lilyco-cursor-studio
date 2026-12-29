@@ -52,6 +52,21 @@ export interface CloudSessionResponse {
   gcloud_overflow_ready: boolean;
 }
 
+export interface OAuthStartResponse {
+  ok: boolean;
+  authorize_url: string;
+  callback_url: string;
+  state: string;
+  browser_opened: boolean;
+}
+
+export interface OAuthStatusResponse {
+  ok: boolean;
+  pending: boolean;
+  signed_in: boolean;
+  error: string | null;
+}
+
 export interface MarketThemeCard {
   id: string;
   author_name: string;
@@ -218,6 +233,14 @@ export const cursorApi = {
 export const cloudApi = {
   async session(): Promise<CloudSessionResponse> {
     return parseJson<CloudSessionResponse>(await fetch("/api/v1/cloud/session"));
+  },
+  async startOAuth(): Promise<OAuthStartResponse> {
+    return parseJson<OAuthStartResponse>(
+      await fetch("/api/v1/cloud/oauth/start", { method: "POST" }),
+    );
+  },
+  async oauthStatus(): Promise<OAuthStatusResponse> {
+    return parseJson<OAuthStatusResponse>(await fetch("/api/v1/cloud/oauth/status"));
   },
   async sendEmailCode(email: string): Promise<{ challenge_id: string; expires_in: number }> {
     return parseJson(

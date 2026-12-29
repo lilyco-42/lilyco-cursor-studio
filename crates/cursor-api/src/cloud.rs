@@ -7,20 +7,33 @@
 //! Strictly typed with `#[serde(deny_unknown_fields)]` and zero `.unwrap()` in production paths.
 
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 
 use crate::ApiState;
 
 const DEFAULT_CLOUD_URL: &str = "https://lilyco42.top";
+const DESKTOP_CLIENT_ID: &str = "cursor-desktop";
+
+#[derive(Debug, Clone)]
+struct PendingOAuth {
+    state: String,
+    code_verifier: String,
+    created_at: Instant,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredSession {
@@ -36,7 +49,10 @@ pub struct StoredSession {
 pub struct CloudBridge {
     base_url: String,
     session_path: PathBuf,
+    local_port: AtomicU16,
     session: Mutex<Option<StoredSession>>,
+    oauth_pending: Mutex<Option<PendingOAuth>>,
+    oauth_error: Mutex<Option<String>>,
     http: reqwest::Client,
 }
 
@@ -57,9 +73,20 @@ impl CloudBridge {
         Self {
             base_url,
             session_path,
+            local_port: AtomicU16::new(0),
             session: Mutex::new(initial),
+            oauth_pending: Mutex::new(None),
+            oauth_error: Mutex::new(None),
             http,
         }
+    }
+
+    pub fn set_local_port(&self, port: u16) {
+        self.local_port.store(port, Ordering::Relaxed);
+    }
+
+    pub fn local_port(&self) -> u16 {
+        self.local_port.load(Ordering::Relaxed)
     }
 
     pub fn base_url(&self) -> &str {
@@ -792,9 +819,289 @@ pub(crate) async fn post_pay_alipay_check(
     forward_upstream(resp).await
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStartResponse {
+    pub ok: bool,
+    pub authorize_url: String,
+    pub callback_url: String,
+    pub state: String,
+    pub browser_opened: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStatusResponse {
+    pub ok: bool,
+    pub pending: bool,
+    pub signed_in: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OAuthCallbackQuery {
+    #[serde(default)]
+    pub code: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn random_urlsafe_43() -> Result<String, &'static str> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|_| "OS entropy unavailable")?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn open_system_browser(url: &str) -> bool {
+    if std::env::var("LILYCO_NO_OPEN_BROWSER")
+        .ok()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return Command::new("xdg-open").arg(url).spawn().is_ok();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Command::new("open").arg(url).spawn().is_ok();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .is_ok();
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+fn resolve_callback_port(bridge: &CloudBridge, headers: &HeaderMap) -> Option<u16> {
+    let p = bridge.local_port();
+    if p >= 1024 {
+        return Some(p);
+    }
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let (_, port_str) = host.rsplit_once(':')?;
+    let parsed: u16 = port_str.parse().ok()?;
+    (parsed >= 1024).then_some(parsed)
+}
+
+fn oauth_result_html(ok: bool, title: &str, detail: &str) -> Html<String> {
+    let color = if ok { "#16a34a" } else { "#dc2626" };
+    let icon = if ok { "✅" } else { "❌" };
+    let close_script = if ok {
+        "<script>setTimeout(()=>{try{window.close();}catch(e){}},1200);</script>"
+    } else {
+        ""
+    };
+    Html(format!(
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>\
+         <title>{title}</title><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#121316;color:#f4f4f5;font:15px/1.6 system-ui,sans-serif}}\
+         .box{{max-width:440px;padding:28px;border-radius:18px;background:#1a1c21;border:1px solid rgba(255,255,255,.12);text-align:center}}\
+         h1{{margin:8px 0;font-size:20px;color:{color}}}p{{margin:6px 0 0;color:#a1a1aa;font-size:13.5px}}</style></head>\
+         <body><div class='box'><div style='font-size:40px'>{icon}</div><h1>{title}</h1><p>{detail}</p></div>{close_script}</body></html>"
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/cloud/oauth/start",
+    responses((status = 200, description = "Started PKCE OAuth flow and launched system browser", body = OAuthStartResponse))
+)]
+pub(crate) async fn post_oauth_start(
+    State(st): State<Arc<ApiState>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(port) = resolve_callback_port(&st.cloud, &headers) else {
+        return json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "E_OAUTH_PORT",
+            "无法确定本地 OAuth 回调端口",
+        );
+    };
+    let (Ok(state), Ok(verifier)) = (random_urlsafe_43(), random_urlsafe_43()) else {
+        return json_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "E_OAUTH_RNG",
+            "系统随机数生成器不可用",
+        );
+    };
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let callback_url = format!("http://127.0.0.1:{port}/api/v1/cloud/oauth/callback");
+    let authorize_url = format!(
+        "{}/api/v1/account/authorize?client_id={}&state={}&code_challenge={}&redirect_uri={}",
+        st.cloud.base_url(),
+        DESKTOP_CLIENT_ID,
+        state,
+        challenge,
+        urlencoding_basic(&callback_url),
+    );
+    if let Ok(mut pending) = st.cloud.oauth_pending.lock() {
+        *pending = Some(PendingOAuth {
+            state: state.clone(),
+            code_verifier: verifier,
+            created_at: Instant::now(),
+        });
+    }
+    if let Ok(mut err) = st.cloud.oauth_error.lock() {
+        *err = None;
+    }
+    let browser_opened = open_system_browser(&authorize_url);
+    Json(OAuthStartResponse {
+        ok: true,
+        authorize_url,
+        callback_url,
+        state,
+        browser_opened,
+    })
+    .into_response()
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/cloud/oauth/status",
+    responses((status = 200, description = "Poll OAuth login completion state", body = OAuthStatusResponse))
+)]
+pub(crate) async fn get_oauth_status(State(st): State<Arc<ApiState>>) -> Json<OAuthStatusResponse> {
+    let pending = st
+        .cloud
+        .oauth_pending
+        .lock()
+        .ok()
+        .and_then(|g| {
+            g.as_ref()
+                .map(|p| p.created_at.elapsed() < Duration::from_secs(300))
+        })
+        .unwrap_or(false);
+    let error = st.cloud.oauth_error.lock().ok().and_then(|g| g.clone());
+    let signed_in = st.cloud.current_session().is_some();
+    Json(OAuthStatusResponse {
+        ok: true,
+        pending,
+        signed_in,
+        error,
+    })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/cloud/oauth/callback",
+    responses((status = 200, description = "OAuth loopback callback HTML"))
+)]
+pub(crate) async fn get_oauth_callback(
+    State(st): State<Arc<ApiState>>,
+    Query(q): Query<OAuthCallbackQuery>,
+) -> Response {
+    let fail = |msg: &str| {
+        if let Ok(mut err) = st.cloud.oauth_error.lock() {
+            *err = Some(msg.to_string());
+        }
+        (
+            StatusCode::BAD_REQUEST,
+            oauth_result_html(false, "Lilyco OAuth 授权失败", msg),
+        )
+            .into_response()
+    };
+
+    if let Some(err_str) = q.error.filter(|s| !s.trim().is_empty()) {
+        return fail(&format!("授权已取消或出错：{err_str}"));
+    }
+
+    let pending = st
+        .cloud
+        .oauth_pending
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    let Some(pending) = pending else {
+        return fail("未找到待完成的登录会话，请回到客户端重新点击「lilyco42.top OAuth 登录」。");
+    };
+    if pending.created_at.elapsed() > Duration::from_secs(300) {
+        return fail("登录授权已超时，请回到客户端重新发起 OAuth 登录。");
+    }
+    if q.state.trim() != pending.state || q.code.trim().is_empty() {
+        return fail("安全校验（state/code）不匹配，已拒绝本次回调。");
+    }
+
+    let token_url = format!("{}/api/v1/account/token", st.cloud.base_url());
+    let resp = match st
+        .cloud
+        .http
+        .post(&token_url)
+        .json(&serde_json::json!({
+            "client_id": DESKTOP_CLIENT_ID,
+            "code": q.code.trim(),
+            "code_verifier": pending.code_verifier,
+        }))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return fail(&format!("无法连接 lilyco42.top 完成令牌交换：{e}")),
+    };
+
+    if !resp.status().is_success() {
+        return fail(&format!(
+            "lilyco42.top 令牌交换失败（HTTP {}），请回到客户端重试。",
+            resp.status().as_u16()
+        ));
+    }
+
+    let payload: serde_json::Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => return fail(&format!("解析授权响应失败：{e}")),
+    };
+
+    let Some(sub_token) = payload
+        .get("sub_token")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return fail("云端未返回可用账号凭据（演示账号不支持桌面端授权，请使用个人账号）。");
+    };
+
+    let email = payload
+        .get("email")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let display_name = payload
+        .get("username")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(String::from)
+        .or_else(|| email.clone());
+
+    st.cloud.save_session(StoredSession {
+        sub_token: sub_token.to_string(),
+        email,
+        display_name: display_name.clone(),
+    });
+    if let Ok(mut err) = st.cloud.oauth_error.lock() {
+        *err = None;
+    }
+
+    let who = display_name.unwrap_or_else(|| "Lilyco 用户".to_string());
+    (
+        StatusCode::OK,
+        oauth_result_html(
+            true,
+            "Lilyco 账号 OAuth 授权成功",
+            &format!("欢迎回来，{who}！桌面客户端已自动完成登录并同步积分余额，请切回 Lilyco Cursor Studio（本页可安全关闭）。"),
+        ),
+    )
+        .into_response()
+}
+
 pub fn cloud_router() -> Router<Arc<ApiState>> {
     Router::new()
         .route("/api/v1/cloud/session", get(get_cloud_session))
+        .route("/api/v1/cloud/oauth/start", post(post_oauth_start))
+        .route("/api/v1/cloud/oauth/status", get(get_oauth_status))
+        .route("/api/v1/cloud/oauth/callback", get(get_oauth_callback))
         .route("/api/v1/cloud/login/email-code", post(post_email_code))
         .route("/api/v1/cloud/login/email-verify", post(post_email_verify))
         .route("/api/v1/cloud/login/token", post(post_token_login))

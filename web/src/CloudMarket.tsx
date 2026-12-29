@@ -135,7 +135,10 @@ export function CloudMarket({
 
   // Login modal state
   const [loginOpen, setLoginOpen] = useState(false);
-  const [loginTab, setLoginTab] = useState<"email" | "token">("email");
+  const [loginTab, setLoginTab] = useState<"oauth" | "email" | "token">("oauth");
+  const [oauthUrl, setOauthUrl] = useState("");
+  const [oauthWaiting, setOauthWaiting] = useState(false);
+  const oauthPollRef = useRef<number | null>(null);
   const [emailInput, setEmailInput] = useState("");
   const [challengeId, setChallengeId] = useState("");
   const [otpInput, setOtpInput] = useState("");
@@ -168,6 +171,14 @@ export function CloudMarket({
   // Pending action after login or top-up completes
   const pendingActionRef = useRef<{ item: MarketThemeCard; applyNow: boolean } | null>(null);
 
+  const stopOAuthPolling = useCallback(() => {
+    if (oauthPollRef.current !== null) {
+      window.clearInterval(oauthPollRef.current);
+      oauthPollRef.current = null;
+    }
+    setOauthWaiting(false);
+  }, []);
+
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
@@ -175,7 +186,10 @@ export function CloudMarket({
     }
   }, []);
 
-  useEffect(() => () => stopPolling(), [stopPolling]);
+  useEffect(() => () => {
+    stopPolling();
+    stopOAuthPolling();
+  }, [stopOAuthPolling, stopPolling]);
 
   const refreshSession = useCallback(async () => {
     try {
@@ -296,6 +310,43 @@ export function CloudMarket({
     pendingActionRef.current = null;
     await executeDownloadAndApply(pending.item, pending.applyNow);
   }, [executeDownloadAndApply]);
+
+  const handleStartOAuth = useCallback(async () => {
+    stopOAuthPolling();
+    setLoginBusy(true);
+    setLoginMsg("正在向 lilyco42.top 发起 OAuth PKCE 授权请求…");
+    try {
+      const res = await cloudApi.startOAuth();
+      setOauthUrl(res.authorize_url);
+      setOauthWaiting(true);
+      setLoginMsg(
+        res.browser_opened
+          ? "⏳ 已打开系统浏览器跳转至 lilyco42.top 授权页（若浏览器已登录将自动秒级跳回客户端）…"
+          : "⏳ 请点击下方按钮在浏览器打开 lilyco42.top 完成 OAuth 登录授权…",
+      );
+      oauthPollRef.current = window.setInterval(() => {
+        void cloudApi.oauthStatus().then(async (st) => {
+          if (st.error) {
+            stopOAuthPolling();
+            setLoginMsg(`❌ ${st.error}`);
+            return;
+          }
+          if (st.signed_in) {
+            stopOAuthPolling();
+            const s = await refreshSession();
+            setLoginOpen(false);
+            await refreshMarket(sort, query);
+            onNotify(`✅ lilyco42.top OAuth 授权登录成功！当前可用积分：${s?.paid_points ?? 0}`);
+            await resumePendingIfAny();
+          }
+        }).catch(() => {});
+      }, 1200);
+    } catch (err) {
+      setLoginMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoginBusy(false);
+    }
+  }, [onNotify, query, refreshMarket, refreshSession, resumePendingIfAny, sort, stopOAuthPolling]);
 
   const handleSendCode = async () => {
     if (!emailInput.trim()) return;
@@ -559,11 +610,12 @@ export function CloudMarket({
               type="button"
               data-testid="cloud-login-open-btn"
               onClick={() => {
+                setLoginTab("oauth");
                 setLoginMsg("");
                 setLoginOpen(true);
               }}
             >
-              🔑 {isEn ? "Sign In Lilyco Account" : "登录 Lilyco 账号（解锁购买/同步）"}
+              🚀 {isEn ? "Sign In via lilyco42.top OAuth" : "lilyco42.top OAuth 一键登录"}
             </button>
           )}
         </div>
@@ -787,24 +839,42 @@ export function CloudMarket({
           aria-modal="true"
           data-testid="cloud-login-modal"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setLoginOpen(false);
+            if (e.target === e.currentTarget) {
+              stopOAuthPolling();
+              setLoginOpen(false);
+            }
           }}
         >
           <div className="cmd-box">
             <div className="modal-head">
-              <strong>🔑 登录 Lilyco 账号</strong>
-              <button className="pill" type="button" onClick={() => setLoginOpen(false)}>
+              <strong>🚀 登录 Lilyco 账号（lilyco42.top OAuth）</strong>
+              <button
+                className="pill"
+                type="button"
+                onClick={() => {
+                  stopOAuthPolling();
+                  setLoginOpen(false);
+                }}
+              >
                 关闭
               </button>
             </div>
             <div className="modal-body">
-              <div className="row" style={{ marginBottom: 10 }}>
+              <div className="row" style={{ marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={`pill ${loginTab === "oauth" ? "active" : ""}`}
+                  data-testid="login-tab-oauth"
+                  onClick={() => setLoginTab("oauth")}
+                >
+                  🚀 官网 OAuth（推荐）
+                </button>
                 <button
                   type="button"
                   className={`pill ${loginTab === "email" ? "active" : ""}`}
                   onClick={() => setLoginTab("email")}
                 >
-                  📧 邮箱验证码登录
+                  📧 邮箱验证码
                 </button>
                 <button
                   type="button"
@@ -812,10 +882,48 @@ export function CloudMarket({
                   data-testid="login-tab-token"
                   onClick={() => setLoginTab("token")}
                 >
-                  🔑 账号令牌秒登
+                  🔑 令牌登录
                 </button>
               </div>
-              {loginTab === "email" ? (
+              {loginTab === "oauth" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={{ fontSize: 12.5, color: "var(--sub)", lineHeight: 1.55 }}>
+                    采用标准 <b>OAuth 2.0 + PKCE (S256)</b> 安全回调：点击后将在默认浏览器打开 <b>lilyco42.top</b> 账号中心，若你已在网站登录将秒级自动回传授权并同步积分与已购皮肤，无需手动复制令牌。
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-acc"
+                    data-testid="oauth-start-btn"
+                    disabled={loginBusy}
+                    onClick={() => void handleStartOAuth()}
+                    style={{ width: "100%", padding: "11px 14px", fontSize: 14 }}
+                  >
+                    {oauthWaiting
+                      ? "⏳ 等待 lilyco42.top 浏览器授权回调中…"
+                      : "🚀 前往 lilyco42.top 浏览器一键 OAuth 登录"}
+                  </button>
+                  {oauthUrl && (
+                    <div className="row" style={{ justifyContent: "space-between", fontSize: 12 }}>
+                      <a
+                        href={oauthUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        data-testid="oauth-fallback-link"
+                        style={{ color: "var(--acc)", fontWeight: 700 }}
+                      >
+                        浏览器未自动弹出？点此手动打开授权页 ↗
+                      </a>
+                      <button
+                        type="button"
+                        className="pill"
+                        onClick={() => void handleStartOAuth()}
+                      >
+                        重新发起
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : loginTab === "email" ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div className="row">
                     <input
