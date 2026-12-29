@@ -1,11 +1,13 @@
 //! Headless OpenAPI 3.1 REST service for Lilyco Cursor Studio (zero UI rendering).
 //! Exposes `/openapi.json` and strongly-typed `/api/v1/*` endpoints with `deny_unknown_fields`.
 
+pub mod cloud;
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,12 +26,13 @@ use tower_http::services::{ServeDir, ServeFile};
 use utoipa::{OpenApi, ToSchema};
 
 /// Shared runtime configuration loaded from external `config/app.toml`.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ApiState {
     pub version: String,
     pub inherits: String,
     pub site_url: String,
     pub win_reg_flag: String,
+    pub cloud: cloud::CloudBridge,
 }
 
 impl Default for ApiState {
@@ -39,6 +42,7 @@ impl Default for ApiState {
             inherits: "breeze_cursors,Adwaita,default".to_string(),
             site_url: "https://lilyco42.top/tools/?tool=cursor".to_string(),
             win_reg_flag: "0x00020000".to_string(),
+            cloud: cloud::CloudBridge::from_env(),
         }
     }
 }
@@ -415,8 +419,8 @@ async fn post_export_linux(
 #[openapi(
     info(
         title = "Lilyco Cursor Studio API",
-        version = "0.1.0",
-        description = "Headless OpenAPI 3.1 REST API for Windows/Linux cursor encoding and live OS cursor switching."
+        version = "0.4.0",
+        description = "Headless OpenAPI 3.1 REST API for Windows/Linux cursor encoding, live OS cursor switching, and Lilyco Cloud Market & 1-click payment linkage."
     ),
     paths(
         get_health,
@@ -424,7 +428,19 @@ async fn post_export_linux(
         post_switch,
         post_restore,
         post_export_windows,
-        post_export_linux
+        post_export_linux,
+        cloud::get_cloud_session,
+        cloud::post_email_code,
+        cloud::post_email_verify,
+        cloud::post_token_login,
+        cloud::post_cloud_logout,
+        cloud::get_cloud_market,
+        cloud::post_cloud_market_download,
+        cloud::post_cloud_market_publish,
+        cloud::post_pay_wechat,
+        cloud::post_pay_wechat_check,
+        cloud::post_pay_alipay,
+        cloud::post_pay_alipay_check
     ),
     components(schemas(
         HealthResponse,
@@ -434,7 +450,14 @@ async fn post_export_linux(
         CursorRoleDto,
         ThemeBundleRequest,
         SwitchThemeRequest,
-        ApplyResponse
+        ApplyResponse,
+        cloud::CloudSessionResponse,
+        cloud::EmailCodeRequest,
+        cloud::EmailVerifyRequest,
+        cloud::TokenLoginRequest,
+        cloud::WechatPayRequest,
+        cloud::AlipayPayRequest,
+        cloud::PublishCloudThemeRequest
     ))
 )]
 pub struct CursorApiDoc;
@@ -458,7 +481,9 @@ pub fn build_router(state: Arc<ApiState>, web_dist: Option<PathBuf>) -> Router {
         .route("/api/v1/themes/restore", post(post_restore))
         .route("/api/v1/export/windows", post(post_export_windows))
         .route("/api/v1/export/linux", post(post_export_linux))
+        .merge(cloud::cloud_router())
         .with_state(state)
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors);
 
     if let Some(dir) = web_dist {
@@ -510,6 +535,7 @@ mod tests {
 
         // Zero-trust deny_unknown_fields rejects unexpected keys
         let bad = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
@@ -521,5 +547,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Cloud routes are documented in OpenAPI 3.1
+        assert!(v["paths"]["/api/v1/cloud/market"].is_object());
+        assert!(v["paths"]["/api/v1/cloud/market/{theme_id}/download"].is_object());
+        assert!(v["paths"]["/api/v1/cloud/pay/wechat"].is_object());
+
+        // Unsigned download must return 401 E_UNAUTHORIZED (never leak or bypass)
+        std::env::set_var(
+            "LILYCO_SESSION_FILE",
+            std::env::temp_dir().join("lyco_test_nonexistent_session.json"),
+        );
+        let fresh_app = build_router(Arc::new(ApiState::default()), None);
+        let unauth = fresh_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/cloud/market/cth_demo/download")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Unknown fields in cloud payment DTO are rejected
+        let bad_pay = fresh_app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/cloud/pay/wechat")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"amount_fen":100,"tamper":true}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_pay.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

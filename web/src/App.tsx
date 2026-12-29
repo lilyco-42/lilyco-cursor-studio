@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parse as parseToml } from "smol-toml";
 import rawAppToml from "../../config/app.toml?raw";
-import { cursorApi, type CursorRole, type HealthResponse, type SlotInput } from "./api";
+import { cursorApi, type CursorRole, type DownloadThemeResponse, type HealthResponse, type SlotInput } from "./api";
+import { CloudMarket } from "./CloudMarket";
 import { buildThemePackById, bytesToBase64, DESKTOP_THEMES, loadThemePackAsync, renderFrameRgba, type SlotState } from "./orangeCat";
 
 interface AppToml {
@@ -118,11 +119,11 @@ export default function App() {
     return `url("${tmp.toDataURL("image/png")}") ${activeSlot.hotX} ${activeSlot.hotY}, auto`;
   }, [activeSlot]);
 
-  const buildPayload = useCallback((): SlotInput[] => {
+  const buildPayloadFrom = useCallback((sourceSlots: Record<CursorRole, SlotState>): SlotInput[] => {
     const out: SlotInput[] = [];
     for (const meta of APP_CONFIG.slots) {
-      const st = slots[meta.role];
-      if (!st.frames.length) continue;
+      const st = sourceSlots[meta.role];
+      if (!st || !st.frames.length) continue;
       const steps = st.frames.map((fr) =>
         DPI_SIZES.map((sz) => ({
           size: sz,
@@ -135,7 +136,32 @@ export default function App() {
       out.push({ role: meta.role, steps });
     }
     return out;
-  }, [slots]);
+  }, []);
+
+  const buildPayload = useCallback((): SlotInput[] => buildPayloadFrom(slots), [buildPayloadFrom, slots]);
+
+  const handleApplyCloudTheme = useCallback(
+    async (
+      safeName: string,
+      decoded: Record<CursorRole, SlotState>,
+      applyNow: boolean,
+      _meta: DownloadThemeResponse,
+    ) => {
+      setSlots(decoded);
+      setThemeName(safeName);
+      setActiveRole("Arrow");
+      setSelectedThemeId("");
+      if (applyNow) {
+        const res = await cursorApi.apply({
+          theme_name: safeName,
+          slots: buildPayloadFrom(decoded),
+        });
+        setStatusMsg(`✅ ${res.theme_name} -> ${res.note || res.install_dir}`);
+        await refreshHealth();
+      }
+    },
+    [buildPayloadFrom, refreshHealth],
+  );
 
   const handleApplyOs = useCallback(async () => {
     if (busy) return;
@@ -339,6 +365,14 @@ export default function App() {
         </div>
         {statusMsg && <div className="status-bar">{statusMsg}</div>}
       </section>
+
+      <CloudMarket
+        effLang={effLang}
+        currentThemeName={themeName}
+        currentSlots={slots}
+        onApplyDownloaded={handleApplyCloudTheme}
+        onNotify={(m) => setStatusMsg(m)}
+      />
 
       <section className="card">
         <div className="row" style={{ marginBottom: 10, justifyContent: "space-between" }}>
