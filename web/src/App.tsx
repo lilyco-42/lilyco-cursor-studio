@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parse as parseToml } from "smol-toml";
 import rawAppToml from "../../config/app.toml?raw";
 import { cursorApi, type CursorRole, type HealthResponse, type SlotInput } from "./api";
-import { buildOrangeCatDemo, bytesToBase64, renderFrameRgba, type SlotState } from "./orangeCat";
+import { buildThemePackById, bytesToBase64, DESKTOP_THEMES, renderFrameRgba, type SlotState } from "./orangeCat";
 
 interface AppToml {
   app: { default_theme: string; ai_draw_url: string; cutout_url: string };
@@ -29,7 +29,8 @@ export default function App() {
   const [themePref, setThemePref] = useState<ThemePref>(() => (safeGet("lyco.desk.theme") as ThemePref) || "auto");
   const [langPref, setLangPref] = useState<LangPref>(() => (safeGet("lyco.desk.lang") as LangPref) || "auto");
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [slots, setSlots] = useState<Record<CursorRole, SlotState>>(() => buildOrangeCatDemo());
+  const [slots, setSlots] = useState<Record<CursorRole, SlotState>>(() => buildThemePackById("OrangeCat"));
+  const [selectedThemeId, setSelectedThemeId] = useState("OrangeCat");
   const [activeRole, setActiveRole] = useState<CursorRole>("Arrow");
   const [themeName, setThemeName] = useState(APP_CONFIG.app.default_theme);
   const [busy, setBusy] = useState(false);
@@ -229,7 +230,7 @@ export default function App() {
     () => [
       { id: "apply", label: t("btn_apply_now"), run: () => void handleApplyOs() },
       { id: "restore", label: t("btn_restore"), run: () => void handleRestore() },
-      { id: "demo", label: t("btn_demo"), run: () => setSlots(buildOrangeCatDemo()) },
+      { id: "demo", label: t("btn_demo"), run: () => { setSelectedThemeId("OrangeCat"); setThemeName("LilycoOrangeCat"); setSlots(buildThemePackById("OrangeCat")); } },
       { id: "win", label: t("btn_export_win"), run: () => void handleExport("windows") },
       { id: "linux", label: t("btn_export_linux"), run: () => void handleExport("linux") },
       { id: "light", label: t("theme_light"), run: () => setThemePref("light") },
@@ -340,8 +341,35 @@ export default function App() {
       </section>
 
       <section className="card">
+        <div className="row" style={{ marginBottom: 10 }}>
+          <strong style={{ fontSize: 13.5 }}>{effLang === "en" ? "🎨 8 Original Animated Themes (Click to load, then click Apply OS Cursor)" : "🎨 8 套原创动态鼠标皮肤库（点卡片加载 → 点上方「一键安装并切换本机鼠标」即刻生效）"}</strong>
+        </div>
+        <div className="slots-grid" style={{ marginTop: 0, marginBottom: 12 }}>
+          {DESKTOP_THEMES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`slot-btn ${selectedThemeId === item.id ? "active" : ""}`}
+              onClick={() => {
+                setSelectedThemeId(item.id);
+                setThemeName(`Lilyco${item.id}`);
+                setSlots(buildThemePackById(item.id));
+                setStatusMsg(`✅ ${item.icon} ${effLang === "en" ? item.nameEn : item.nameZh} loaded — click Apply to switch OS cursor!`);
+              }}
+            >
+              <div className="slot-thumb" style={{ display: "grid", placeItems: "center", fontSize: 20 }}>
+                {item.icon}
+              </div>
+              <div>
+                <b style={{ display: "block", fontSize: 12.5 }}>{effLang === "en" ? item.nameEn : item.nameZh}</b>
+                <span style={{ fontSize: 11, color: "var(--sub)" }}>{effLang === "en" ? item.descEn : item.descZh}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+
         <div className="row">
-          <button className="btn btn-acc" type="button" onClick={() => setSlots(buildOrangeCatDemo())}>{t("btn_demo")}</button>
+          <button className="btn btn-acc" type="button" onClick={() => { setSelectedThemeId("OrangeCat"); setThemeName("LilycoOrangeCat"); setSlots(buildThemePackById("OrangeCat")); }}>{t("btn_demo")}</button>
           <label className="btn" style={{ cursor: "pointer" }}>
             {t("btn_upload")}
             <input type="file" accept="image/*" multiple hidden onChange={(e) => void handleUpload(e.target.files)} />
