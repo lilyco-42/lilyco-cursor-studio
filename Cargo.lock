@@ -391,17 +391,19 @@ dependencies = [
 
 [[package]]
 name = "cursor-api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
  "cursor-core",
  "cursor-sys",
  "flate2",
+ "getrandom 0.2.17",
  "http-body-util",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tower",
  "tower-http",
@@ -411,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "cursor-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "thiserror 2.0.27",
@@ -419,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "cursor-sys"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cursor-core",
  "serde",
@@ -1388,7 +1390,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "lilyco-cursor-studio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "axum",
  "cursor-api",

@@ -430,6 +430,9 @@ async fn post_export_linux(
         post_export_windows,
         post_export_linux,
         cloud::get_cloud_session,
+        cloud::post_oauth_start,
+        cloud::get_oauth_status,
+        cloud::get_oauth_callback,
         cloud::post_email_code,
         cloud::post_email_verify,
         cloud::post_token_login,
@@ -452,6 +455,8 @@ async fn post_export_linux(
         SwitchThemeRequest,
         ApplyResponse,
         cloud::CloudSessionResponse,
+        cloud::OAuthStartResponse,
+        cloud::OAuthStatusResponse,
         cloud::EmailCodeRequest,
         cloud::EmailVerifyRequest,
         cloud::TokenLoginRequest,
@@ -551,6 +556,8 @@ mod tests {
         // Cloud routes are documented in OpenAPI 3.1
         assert!(v["paths"]["/api/v1/cloud/market"].is_object());
         assert!(v["paths"]["/api/v1/cloud/market/{theme_id}/download"].is_object());
+        assert!(v["paths"]["/api/v1/cloud/oauth/start"].is_object());
+        assert!(v["paths"]["/api/v1/cloud/oauth/callback"].is_object());
         assert!(v["paths"]["/api/v1/cloud/pay/wechat"].is_object());
 
         // Unsigned download must return 401 E_UNAUTHORIZED (never leak or bypass)

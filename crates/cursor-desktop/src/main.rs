@@ -100,7 +100,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             let _ = addr_tx.send(addr);
-            let router = build_router(Arc::new(ApiState::default()), Some(dist_for_srv));
+            let state = Arc::new(ApiState::default());
+            state.cloud.set_local_port(addr.port());
+            let router = build_router(state, Some(dist_for_srv));
             info!("lilyco-cursor-studio API listening on http://{addr}");
             let _ = axum::serve(listener, router)
                 .with_graceful_shutdown(async move {
