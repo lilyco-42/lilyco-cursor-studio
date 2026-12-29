@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parse as parseToml } from "smol-toml";
 import rawAppToml from "../../config/app.toml?raw";
 import { cursorApi, type CursorRole, type HealthResponse, type SlotInput } from "./api";
-import { buildThemePackById, bytesToBase64, DESKTOP_THEMES, renderFrameRgba, type SlotState } from "./orangeCat";
+import { buildThemePackById, bytesToBase64, DESKTOP_THEMES, loadThemePackAsync, renderFrameRgba, type SlotState } from "./orangeCat";
 
 interface AppToml {
   app: { default_theme: string; ai_draw_url: string; cutout_url: string };
@@ -11,7 +11,7 @@ interface AppToml {
 }
 
 const APP_CONFIG = parseToml(rawAppToml) as unknown as AppToml;
-const DPI_SIZES = [32, 48, 64];
+const DPI_SIZES = [32, 48, 64, 96];
 
 type ThemePref = "auto" | "light" | "dark";
 type LangPref = "auto" | "zh-CN" | "en";
@@ -341,8 +341,11 @@ export default function App() {
       </section>
 
       <section className="card">
-        <div className="row" style={{ marginBottom: 10 }}>
-          <strong style={{ fontSize: 13.5 }}>{effLang === "en" ? "🎨 8 Original Animated Themes (Click to load, then click Apply OS Cursor)" : "🎨 8 套原创动态鼠标皮肤库（点卡片加载 → 点上方「一键安装并切换本机鼠标」即刻生效）"}</strong>
+        <div className="row" style={{ marginBottom: 10, justifyContent: "space-between" }}>
+          <strong style={{ fontSize: 13.5 }}>{effLang === "en" ? "🛍️ 10 Built-in Original Themes (incl. Google AI 96px HD Pets · Click to load -> Apply)" : "🛍️ 鼠标主题商店 · 10 套原创动态皮肤（含 Google AI 96px 超清萌宠 · 点卡片加载 → 点上方「一键安装并切换本机鼠标」）"}</strong>
+          <a className="pill" href="https://lilyco42.top/tools/?tool=cursor" target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
+            {effLang === "en" ? "🌐 Online Store & Guide ↗" : "🌐 网页版商店 & 完整教程 ↗"}
+          </a>
         </div>
         <div className="slots-grid" style={{ marginTop: 0, marginBottom: 12 }}>
           {DESKTOP_THEMES.map((item) => (
@@ -352,13 +355,19 @@ export default function App() {
               className={`slot-btn ${selectedThemeId === item.id ? "active" : ""}`}
               onClick={() => {
                 setSelectedThemeId(item.id);
-                setThemeName(`Lilyco${item.id}`);
-                setSlots(buildThemePackById(item.id));
-                setStatusMsg(`✅ ${item.icon} ${effLang === "en" ? item.nameEn : item.nameZh} loaded — click Apply to switch OS cursor!`);
+                setThemeName(item.id.startsWith("Nano") ? item.id : `Lilyco${item.id}`);
+                void loadThemePackAsync(item.id).then((loaded) => {
+                  setSlots(loaded);
+                  setStatusMsg(`✅ ${item.icon} ${effLang === "en" ? item.nameEn : item.nameZh} loaded — click Apply to switch OS cursor!`);
+                });
               }}
             >
-              <div className="slot-thumb" style={{ display: "grid", placeItems: "center", fontSize: 20 }}>
-                {item.icon}
+              <div className="slot-thumb" style={{ display: "grid", placeItems: "center", fontSize: 20, overflow: "hidden" }}>
+                {item.thumbUrl ? (
+                  <img src={item.thumbUrl} alt={item.nameEn} style={{ width: 36, height: 36, objectFit: "contain" }} />
+                ) : (
+                  item.icon
+                )}
               </div>
               <div>
                 <b style={{ display: "block", fontSize: 12.5 }}>{effLang === "en" ? item.nameEn : item.nameZh}</b>
@@ -445,6 +454,16 @@ export default function App() {
               </button>
             </div>
             <div className="status-bar" style={{ marginTop: 12 }}>{t("shortcut_hint")}</div>
+            <details style={{ marginTop: 12, padding: "10px 12px", borderRadius: 12, border: "1px solid var(--bd)", background: "var(--muted)", fontSize: 12.5, lineHeight: 1.65 }}>
+              <summary style={{ cursor: "pointer", fontWeight: 700 }}>
+                {effLang === "en" ? "📖 Quick Install & Revert Guide (Windows MSI / Linux AppImage)" : "📖 一键安装 & 切换教程（Windows MSI / Linux AppImage / 还原默认）"}
+              </summary>
+              <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+                <li><b>Windows 10/11 (MSI)</b>：{effLang === "en" ? "Double-click .msi (SmartScreen -> More info -> Run anyway) -> pick a theme above -> click Apply OS Cursor." : "双击 .msi 安装（如弹 SmartScreen 点「更多信息 → 仍要运行」）→ 上方选主题点「一键安装并切换本机鼠标」即刻生效。"}</li>
+                <li><b>Linux (AppImage)</b>：{effLang === "en" ? "chmod +x LilycoCursorStudio-*.AppImage && run -> Apply syncs ~/.local/share/icons & ~/.icons for KDE/GNOME." : "chmod +x 后双击运行 → 点「一键安装并切换」自动写入 ~/.local/share/icons 与 ~/.icons 并同步 KDE/GNOME；KDE 系统设置可将指针大小调成 36/48px 更清晰。"}</li>
+                <li><b>{effLang === "en" ? "Revert anytime" : "随时还原默认"}</b>：{effLang === "en" ? "Click Restore Default above or run plasma-apply-cursortheme breeze_cursors." : "点击顶部「恢复系统默认」按钮，或 Linux 终端执行 plasma-apply-cursortheme breeze_cursors。"}</li>
+              </ul>
+            </details>
           </div>
         </div>
       </section>

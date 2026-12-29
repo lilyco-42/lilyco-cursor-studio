@@ -3,7 +3,7 @@
   <Package
     Name="Lilyco Cursor Studio"
     Manufacturer="Lilyco Team"
-    Version="0.2.0.0"
+    Version="0.3.0.0"
     UpgradeCode="94E7C14B-3F5D-4D88-9A14-8B47E4D84201"
     Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Lilyco Cursor Studio is already installed." />
