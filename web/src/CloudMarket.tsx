@@ -71,8 +71,14 @@ export async function decodeCloudSlots(
   };
   for (const role of ROLES) {
     const item = rawSlots[role];
-    if (!item || !Array.isArray(item.frames) || item.frames.length === 0) continue;
-    const frames = await Promise.all(item.frames.map(decodeDataUrlToCanvas));
+    const rawFrames =
+      item && Array.isArray(item.frames_b64) && item.frames_b64.length > 0
+        ? item.frames_b64
+        : item && Array.isArray(item.frames) && item.frames.length > 0
+          ? item.frames
+          : [];
+    if (!item || rawFrames.length === 0) continue;
+    const frames = await Promise.all(rawFrames.map(decodeDataUrlToCanvas));
     out[role] = {
       frames,
       hotX: Math.max(0, Math.min(31, Number(item.hotX ?? item.hot_x ?? out[role].hotX))),
@@ -86,9 +92,10 @@ export async function decodeCloudSlots(
 }
 
 function makeSafeThemeId(title: string, fallbackId: string): string {
+  const idPart = fallbackId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 28);
+  if (idPart.length >= 4) return `Lilyco_${idPart}`.slice(0, 36);
   const ascii = title.replace(/[^A-Za-z0-9_-]/g, "");
-  if (ascii.length >= 3) return ascii.slice(0, 32);
-  const idPart = fallbackId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+  if (ascii.length >= 4) return ascii.slice(0, 32);
   return `Lilyco_${idPart || "Skin"}`;
 }
 
@@ -107,7 +114,7 @@ function make32CursorUrl(dataUrl: string): Promise<string> {
       resolve(`url("${cv.toDataURL("image/png")}") 2 2, auto`);
     };
     im.onerror = () => resolve("pointer");
-    im.src = dataUrl;
+    im.src = toImgDataSrc(dataUrl);
   });
 }
 

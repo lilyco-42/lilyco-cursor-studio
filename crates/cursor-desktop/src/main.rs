@@ -65,6 +65,21 @@ fn parse_auto_close_ms() -> Option<u64> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--install-shortcut") {
+        let st = cursor_api::install_shortcut()?;
+        println!(
+            "SHORTCUT_INSTALLED: menu={} desktop={} target={}",
+            st.menu_path, st.desktop_path, st.target_exec
+        );
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--uninstall-shortcut") {
+        let st = cursor_api::uninstall_shortcut()?;
+        println!("SHORTCUT_UNINSTALLED: installed={}", st.installed);
+        return Ok(());
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string()))
         .init();

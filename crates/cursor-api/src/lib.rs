@@ -17,6 +17,7 @@ use base64::Engine;
 use cursor_core::linux::{build_linux_theme_tar, encode_xcursor};
 use cursor_core::win::{build_install_inf, build_store_zip, encode_ani, encode_cur};
 use cursor_core::{sanitize_theme_name, CursorFrame, CursorRole, Hotspot, PackEntry, SlotBundle};
+pub use cursor_sys::{inspect_shortcut, install_shortcut, uninstall_shortcut, ShortcutStatus};
 use cursor_sys::{ApplyResult, OsCursorStatus};
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -245,6 +246,69 @@ fn decode_slots(inputs: &[SlotInput]) -> Result<Vec<SlotBundle>, ApiError> {
     Ok(bundles)
 }
 
+/// Cross-platform desktop & start-menu shortcut status DTO.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ShortcutStatusDto {
+    pub ok: bool,
+    pub installed: bool,
+    pub menu_path: String,
+    pub desktop_path: String,
+    pub target_exec: String,
+}
+
+impl From<ShortcutStatus> for ShortcutStatusDto {
+    fn from(s: ShortcutStatus) -> Self {
+        Self {
+            ok: true,
+            installed: s.installed,
+            menu_path: s.menu_path,
+            desktop_path: s.desktop_path,
+            target_exec: s.target_exec,
+        }
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/shortcut",
+    responses((status = 200, description = "Desktop & Start Menu shortcut registration status", body = ShortcutStatusDto))
+)]
+async fn get_shortcut_status() -> Json<ShortcutStatusDto> {
+    Json(cursor_sys::inspect_shortcut().into())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/shortcut",
+    responses((status = 200, description = "Registered Desktop & Start Menu shortcuts", body = ShortcutStatusDto))
+)]
+async fn post_install_shortcut() -> Result<Json<ShortcutStatusDto>, ApiError> {
+    let st = cursor_sys::install_shortcut().map_err(|e| {
+        ApiError::internal(
+            "E_SHORTCUT_INSTALL",
+            e.to_string(),
+            "check write permissions for user applications and desktop folders",
+        )
+    })?;
+    Ok(Json(st.into()))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/shortcut",
+    responses((status = 200, description = "Removed Desktop & Start Menu shortcuts", body = ShortcutStatusDto))
+)]
+async fn delete_uninstall_shortcut() -> Result<Json<ShortcutStatusDto>, ApiError> {
+    let st = cursor_sys::uninstall_shortcut().map_err(|e| {
+        ApiError::internal(
+            "E_SHORTCUT_UNINSTALL",
+            e.to_string(),
+            "check write permissions for user shortcut folders",
+        )
+    })?;
+    Ok(Json(st.into()))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/health",
@@ -429,6 +493,9 @@ async fn post_export_linux(
         post_restore,
         post_export_windows,
         post_export_linux,
+        get_shortcut_status,
+        post_install_shortcut,
+        delete_uninstall_shortcut,
         cloud::get_cloud_session,
         cloud::post_oauth_start,
         cloud::get_oauth_status,
@@ -454,6 +521,7 @@ async fn post_export_linux(
         ThemeBundleRequest,
         SwitchThemeRequest,
         ApplyResponse,
+        ShortcutStatusDto,
         cloud::CloudSessionResponse,
         cloud::OAuthStartResponse,
         cloud::OAuthStatusResponse,
@@ -486,6 +554,12 @@ pub fn build_router(state: Arc<ApiState>, web_dist: Option<PathBuf>) -> Router {
         .route("/api/v1/themes/restore", post(post_restore))
         .route("/api/v1/export/windows", post(post_export_windows))
         .route("/api/v1/export/linux", post(post_export_linux))
+        .route(
+            "/api/v1/system/shortcut",
+            get(get_shortcut_status)
+                .post(post_install_shortcut)
+                .delete(delete_uninstall_shortcut),
+        )
         .merge(cloud::cloud_router())
         .with_state(state)
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))

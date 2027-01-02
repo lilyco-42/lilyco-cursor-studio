@@ -1,6 +1,9 @@
 //! Native OS cursor theme installer and live 1-click switcher for Linux (KDE / GNOME / Hyprland)
 //! and Windows 10/11 (`HKCU\Control Panel\Cursors` + `SystemParametersInfoW(SPI_SETCURSORS)`).
 
+pub mod shortcut;
+pub use shortcut::{inspect_shortcut, install_shortcut, uninstall_shortcut, ShortcutStatus};
+
 #[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
