@@ -23,6 +23,7 @@ const PAY_TIERS = [
 
 const SERIES_FILTERS = [
   { key: "", label: "全部系列" },
+  { key: "明日方舟", label: "♟️ 明日方舟 (Top 100 干员)" },
   { key: "王者荣耀", label: "⚔️ 王者荣耀 (全141英雄)" },
   { key: "热度榜Top100", label: "🔥 热度榜 Top 100" },
   { key: "HappySugarLife", label: "🍬 Happy Sugar Life" },
