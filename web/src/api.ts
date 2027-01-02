@@ -99,12 +99,21 @@ export interface MarketListResponse {
 
 export interface CloudSlotPayload {
   frames?: string[];
+  frames_b64?: string[];
   hotX?: number;
   hotY?: number;
   hot_x?: number;
   hot_y?: number;
   delayMs?: number;
   delay_ms?: number;
+}
+
+export interface ShortcutStatusResponse {
+  ok: boolean;
+  installed: boolean;
+  menu_path: string;
+  desktop_path: string;
+  target_exec: string;
 }
 
 export interface DownloadThemeResponse {
@@ -214,6 +223,14 @@ export const cursorApi = {
   async restoreDefault(): Promise<ApplyResponse> {
     return parseJson<ApplyResponse>(
       await fetch("/api/v1/themes/restore", { method: "POST" }),
+    );
+  },
+  async shortcutStatus(): Promise<ShortcutStatusResponse> {
+    return parseJson<ShortcutStatusResponse>(await fetch("/api/v1/system/shortcut"));
+  },
+  async installShortcut(): Promise<ShortcutStatusResponse> {
+    return parseJson<ShortcutStatusResponse>(
+      await fetch("/api/v1/system/shortcut", { method: "POST" }),
     );
   },
   async exportPack(kind: "windows" | "linux", req: ThemeBundleRequest): Promise<Blob> {

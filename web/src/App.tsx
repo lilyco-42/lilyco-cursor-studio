@@ -30,6 +30,7 @@ export default function App() {
   const [themePref, setThemePref] = useState<ThemePref>(() => (safeGet("lyco.desk.theme") as ThemePref) || "auto");
   const [langPref, setLangPref] = useState<LangPref>(() => (safeGet("lyco.desk.lang") as LangPref) || "auto");
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [shortcutInstalled, setShortcutInstalled] = useState(false);
   const [slots, setSlots] = useState<Record<CursorRole, SlotState>>(() => buildThemePackById("OrangeCat"));
   const [selectedThemeId, setSelectedThemeId] = useState("OrangeCat");
   const [activeRole, setActiveRole] = useState<CursorRole>("Arrow");
@@ -70,12 +71,35 @@ export default function App() {
 
   const refreshHealth = useCallback(async () => {
     try {
-      const h = await cursorApi.health();
+      const [h, sc] = await Promise.all([
+        cursorApi.health(),
+        cursorApi.shortcutStatus().catch(() => null),
+      ]);
       setHealth(h);
+      if (sc) setShortcutInstalled(sc.installed);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleInstallShortcut = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const st = await cursorApi.installShortcut();
+      setShortcutInstalled(st.installed);
+      const loc = st.desktop_path ? `${st.menu_path} + ${st.desktop_path}` : st.menu_path;
+      setStatusMsg(
+        effLang === "en"
+          ? `✅ Desktop & Start Menu shortcuts registered: ${loc}`
+          : `✅ 已成功注册桌面与开始菜单快捷方式：${loc}`,
+      );
+    } catch (err) {
+      setStatusMsg(`❌ ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, effLang]);
 
   useEffect(() => {
     void refreshHealth();
@@ -347,6 +371,21 @@ export default function App() {
           </button>
           <button className="btn" type="button" disabled={busy} onClick={() => void refreshHealth()}>
             {t("btn_refresh_themes")}
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy}
+            data-testid="install-shortcut-btn"
+            onClick={() => void handleInstallShortcut()}
+          >
+            {shortcutInstalled
+              ? effLang === "en"
+                ? "✅ Shortcut Registered"
+                : "✅ 已注册桌面/菜单快捷方式"
+              : effLang === "en"
+                ? "📌 Add Desktop & Menu Shortcut"
+                : "📌 一键注册桌面与菜单快捷方式"}
           </button>
         </div>
         <div style={{ fontSize: 12, color: "var(--sub)", marginBottom: 6 }}>{t("installed_themes")}:</div>

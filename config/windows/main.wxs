@@ -3,11 +3,13 @@
   <Package
     Name="Lilyco Cursor Studio"
     Manufacturer="Lilyco Team"
-    Version="0.4.2.0"
+    Version="0.4.3.0"
     UpgradeCode="94E7C14B-3F5D-4D88-9A14-8B47E4D84201"
     Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Lilyco Cursor Studio is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon.ico" SourceFile="config\windows\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="LilycoCursorStudio">
@@ -19,6 +21,8 @@
       <Directory Id="AppShortcutDir" Name="Lilyco Cursor Studio" />
     </StandardDirectory>
 
+    <StandardDirectory Id="DesktopFolder" />
+
     <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
       <Component Id="MainExecutable" Guid="D1E62B0C-46B2-4F7D-8C21-2A748A9E0101">
         <File Id="AppExe" Source="target\release\lilyco-cursor-studio.exe" KeyPath="yes" />
@@ -27,11 +31,22 @@
         <Shortcut
           Id="ApplicationStartMenuShortcut"
           Name="Lilyco Cursor Studio"
-          Description="Pet &amp; OC Mouse Cursor Maker and 1-Click Switcher"
+          Description="Pet, Anime &amp; Honor of Kings Animated Mouse Cursor Switcher"
           Target="[INSTALLFOLDER]lilyco-cursor-studio.exe"
+          Icon="AppIcon.ico"
           WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="CleanUpShortCut" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\Lilyco\CursorStudio" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="D1E62B0C-46B2-4F7D-8C21-2A748A9E0103">
+        <Shortcut
+          Id="ApplicationDesktopShortcut"
+          Name="Lilyco Cursor Studio"
+          Description="Pet, Anime &amp; Honor of Kings Animated Mouse Cursor Switcher"
+          Target="[INSTALLFOLDER]lilyco-cursor-studio.exe"
+          Icon="AppIcon.ico"
+          WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Lilyco\CursorStudio" Name="desktop_shortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </ComponentGroup>
 
