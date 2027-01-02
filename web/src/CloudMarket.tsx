@@ -21,13 +21,30 @@ const PAY_TIERS = [
   { cny: 50, fen: 5000, pts: 500, label: "¥50 · 500积分" },
 ];
 
+const SERIES_FILTERS = [
+  { key: "", label: "全部系列" },
+  { key: "王者荣耀", label: "⚔️ 王者荣耀 (全141英雄)" },
+  { key: "热度榜Top100", label: "🔥 热度榜 Top 100" },
+  { key: "HappySugarLife", label: "🍬 Happy Sugar Life" },
+  { key: "原创萌宠", label: "🐾 原创萌宠" },
+  { key: "顶流二次元", label: "✨ 顶流二次元" },
+];
+
+function toImgDataSrc(src: string): string {
+  const s = (src || "").trim();
+  if (!s) return "";
+  return s.startsWith("data:") || s.startsWith("http://") || s.startsWith("https://")
+    ? s
+    : `data:image/png;base64,${s}`;
+}
+
 async function decodeDataUrlToCanvas(src: string): Promise<HTMLCanvasElement> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const im = new Image();
     im.crossOrigin = "anonymous";
     im.onload = () => resolve(im);
     im.onerror = () => reject(new Error("failed to decode cursor sprite"));
-    im.src = src.startsWith("data:") ? src : `data:image/png;base64,${src}`;
+    im.src = toImgDataSrc(src);
   });
   const sz = Math.max(64, Math.min(96, Math.max(img.naturalWidth || 96, img.naturalHeight || 96)));
   const cv = document.createElement("canvas");
@@ -123,6 +140,7 @@ export function CloudMarket({
     total_royalty_earned: number;
   } | null>(null);
   const [sort, setSort] = useState<"hot" | "new" | "free" | "mine">("hot");
+  const [series, setSeries] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -655,6 +673,20 @@ export function CloudMarket({
         ))}
       </div>
 
+      <div className="row" style={{ marginBottom: 10 }}>
+        {SERIES_FILTERS.map((sf) => (
+          <button
+            key={sf.key || "all"}
+            type="button"
+            className={`pill ${series === sf.key ? "active" : ""}`}
+            data-testid={`series-filter-${sf.key || "all"}`}
+            onClick={() => setSeries(sf.key)}
+          >
+            {sf.label}
+          </button>
+        ))}
+      </div>
+
       {creatorStats && creatorStats.published_count > 0 && (
         <div className="status-bar" style={{ marginTop: 0, marginBottom: 10 }}>
           🎨 我的创作者收益：已发布 <b>{creatorStats.published_count}</b> 套 · 总下载{" "}
@@ -669,7 +701,11 @@ export function CloudMarket({
         </div>
       )}
 
-      {themes.length === 0 ? (
+      {(() => {
+        const visibleThemes = series
+          ? themes.filter((t) => (t.tags || []).some((tg) => tg.includes(series)) || t.title.includes(series))
+          : themes;
+        return visibleThemes.length === 0 ? (
         <div className="status-bar" style={{ textAlign: "center", padding: 18 }}>
           {loading
             ? "⏳ 正在拉取云端社区皮肤…"
@@ -677,13 +713,13 @@ export function CloudMarket({
         </div>
       ) : (
         <div className="market-grid" data-testid="cloud-market-grid">
-          {themes.map((item) => {
+          {visibleThemes.map((item) => {
             const isFreeOrOwned = item.price_points === 0 || item.already_owned || item.is_mine;
             return (
               <div className="market-card" key={item.id} data-testid={`market-card-${item.id}`}>
                 <div className="market-head">
                   <div className="market-thumb">
-                    <img src={item.preview_arrow_b64} alt={item.title} />
+                    <img src={toImgDataSrc(item.preview_arrow_b64)} alt={item.title} loading="lazy" />
                   </div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="market-title" title={item.title}>
@@ -740,7 +776,8 @@ export function CloudMarket({
             );
           })}
         </div>
-      )}
+      );
+      })()}
 
       {/* Preview Modal */}
       {previewItem && (
@@ -764,7 +801,7 @@ export function CloudMarket({
               <div className="two-col" style={{ alignItems: "center" }}>
                 <div style={{ textAlign: "center" }}>
                   <div className="preview-checker-lg">
-                    <img src={previewItem.preview_arrow_b64} alt={previewItem.title} />
+                    <img src={toImgDataSrc(previewItem.preview_arrow_b64)} alt={previewItem.title} />
                   </div>
                   <div style={{ fontSize: 12, color: "var(--sub)", marginTop: 6 }}>
                     @{previewItem.author_name} · ⬇️ {previewItem.downloads_count} 次下载

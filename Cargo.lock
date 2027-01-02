@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "cursor-api"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "cursor-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "serde",
  "thiserror 2.0.27",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "cursor-sys"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "cursor-core",
  "serde",
@@ -1390,7 +1390,7 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "lilyco-cursor-studio"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "axum",
  "cursor-api",
